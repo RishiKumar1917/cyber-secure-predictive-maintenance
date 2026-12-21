@@ -86,6 +86,10 @@ python generate_case_study_datasets.py
 python test_case_sims.py
 ```
 
+### 4. Cloud Deployment (Render)
+
+`render.yaml` is included for free-tier Render deployment (`python server.py`, binding `0.0.0.0:$PORT` with `/health` probe). Connect the repository in **Render -> New -> Blueprint** (or create a Web Service with start command `python server.py` and health check path `/health`).
+
 ## Repository Contents
 
 - `server.py`, `dashboard.html`, `app.py` — Custom web dashboard and backend API
@@ -94,3 +98,4 @@ python test_case_sims.py
 - `case_study_sim.py`, `generate_case_study_datasets.py`, `case_studies/`, `test_case_sims.py` — Incident Replay Lab simulation datasets and tests
 - `report_figures/`, `generate_report_figures.py` — Architecture, benchmark, and replay plots
 - `SECURITY.md` — Security reporting notes
+- `LICENSE` — [MIT License](LICENSE)

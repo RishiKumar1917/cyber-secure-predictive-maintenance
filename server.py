@@ -1,13 +1,14 @@
 import json
+import os
 import pickle
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 import numpy as np
 import pandas as pd
 import case_study_sim
 
-PORT = 8505
+PORT = int(os.environ.get("PORT", "8505"))
 BASE_DIR = Path(__file__).resolve().parent
 
 print("=" * 72)
@@ -18,8 +19,20 @@ df = pd.read_csv(BASE_DIR / "wellhead_scada_2month_telemetry.csv")
 with open(BASE_DIR / "model_evaluation_summary.json", "r", encoding="utf-8") as f:
     eval_summary = json.load(f)
 
-with open(BASE_DIR / "trained_models_bundle.pkl", "rb") as f:
-    models_bundle = pickle.load(f)
+try:
+    with open(BASE_DIR / "trained_models_bundle.pkl", "rb") as f:
+        models_bundle = pickle.load(f)
+except Exception as exc:
+    print(f"[WARN] Could not load pre-trained pickle ({exc}); retraining models...")
+    prev_cwd = os.getcwd()
+    try:
+        os.chdir(BASE_DIR)
+        import ml_pipeline
+        ml_pipeline.run_ml_pipeline()
+    finally:
+        os.chdir(prev_cwd)
+    with open(BASE_DIR / "trained_models_bundle.pkl", "rb") as f:
+        models_bundle = pickle.load(f)
 
 SCENARIO_PRESETS = {
     "scenario_a": {
@@ -151,9 +164,24 @@ def compute_snapshot_attribution(row):
     return contribs
 
 
-class DashboardRequestHandler(SimpleHTTPRequestHandler):
+class DashboardRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass  # Keep console clean
+
+    def do_HEAD(self):
+        parsed = urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            return
+        if parsed.path == "/health":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            return
+        self.send_response(404)
+        self.end_headers()
 
     def _send_json(self, payload, status=200):
         body = json.dumps(payload).encode("utf-8")
@@ -177,6 +205,10 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(content)
+            return
+
+        if path == "/health":
+            self._send_json({"status": "ok", "rows": len(df)})
             return
 
         if path == "/api/init":
@@ -295,13 +327,20 @@ class DashboardRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(payload)
             return
 
-        return super().do_GET()
+        self.send_error(404, "Endpoint not found")
 
     def do_POST(self):
         parsed = urlparse(self.path)
         if parsed.path == "/api/simulate":
             length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+            if length < 0 or length > 1_048_576:
+                self._send_json({"error": "Payload too large"}, status=413)
+                return
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+            except json.JSONDecodeError:
+                self._send_json({"error": "Invalid JSON body"}, status=400)
+                return
 
             s_thp = float(body.get("thp", 280.0))
             s_chp = float(body.get("chp", 150.0))
